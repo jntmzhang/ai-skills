@@ -1,0 +1,38 @@
+{
+  "name": "@jntmzhang/ai-skills",
+  "version": "0.1.0",
+  "description": "Curated, zero-dependency AI Agent Skills for Antigravity, Claude Code, OpenAI Codex, and Cursor — shipping production-grade open-source repos, GitHub SVG cards, and modular agent workflows.",
+  "keywords": [
+    "agent-skills",
+    "ai-skills",
+    "antigravity",
+    "claude-code",
+    "codex",
+    "cursor",
+    "skill-md",
+    "open-source",
+    "developer-tools"
+  ],
+  "author": "jntmzhang",
+  "license": "MIT",
+  "type": "module",
+  "homepage": "https://github.com/jntmzhang/ai-skills#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jntmzhang/ai-skills.git"
+  },
+  "bugs": {
+    "url": "https://github.com/jntmzhang/ai-skills/issues"
+  },
+  "bin": {
+    "ai-skills": "./install.mjs"
+  },
+  "engines": {
+    "node": ">=18.18.0"
+  },
+  "scripts": {
+    "list": "node install.mjs --list",
+    "lint": "node skills/skill-smith/scripts/lint-skills.mjs",
+    "test": "node --test tests/*.test.mjs"
+  }
+}
