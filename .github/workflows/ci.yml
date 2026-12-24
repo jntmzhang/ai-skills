@@ -8,12 +8,16 @@ on:
 
 jobs:
   verify:
-    name: Lint SKILL.md & Run Tests (${{ matrix.os }})
+    name: Lint SKILL.md & Run Tests (Node ${{ matrix.node }}, ${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
+        node: [22]
+        include:
+          - os: ubuntu-latest
+            node: '18.18.0'
 
     steps:
       - name: Checkout repository
@@ -22,7 +26,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: ${{ matrix.node }}
 
       - name: Lint all SKILL.md definitions
         run: npm run lint

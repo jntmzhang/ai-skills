@@ -79,3 +79,63 @@ test('multi-agent installer installs skills cleanly while protecting pre-existin
     await rm(tmpTarget, { recursive: true, force: true });
   }
 });
+
+test('missing digest and modified binary assets block upgrades', async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'upgrade-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const skillsRoot = path.join(dir, 'source');
+  const src = path.join(skillsRoot, 'example');
+  await mkdir(src, { recursive: true });
+  await writeFile(path.join(src, 'SKILL.md'), 'example');
+  await writeFile(path.join(src, 'example.png'), Buffer.from([255]));
+  const opts = { skillsRoot, targets: [{ agent: 'test', dir }] };
+  const status = async () => (await installSkills(opts))[0].status;
+  assert.equal(await status(), 'installed');
+  assert.equal(await status(), 'installed');
+  await writeFile(path.join(dir, 'example', 'example.png'), Buffer.from([254]));
+  assert.equal(await status(), 'skipped-modified');
+  await writeFile(
+    path.join(dir, 'example', '.ai-skills-origin.json'),
+    JSON.stringify({ repo: 'jntmzhang/ai-skills', skill: 'example' }),
+  );
+  assert.equal(await status(), 'skipped-modified');
+});
+
+test('a failed staging operation preserves the installed copy', async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'staging-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const skillsRoot = path.join(dir, 'source');
+  const src = path.join(skillsRoot, 'fixture');
+  await mkdir(src, { recursive: true });
+  await writeFile(path.join(src, 'SKILL.md'), 'original');
+  const opts = { skillsRoot, targets: [{ agent: 'test', dir }] };
+  await installSkills(opts);
+  await writeFile(path.join(src, 'SKILL.md'), 'new');
+  await mkdir(path.join(src, '.ai-skills-origin.json'));
+  await assert.rejects(installSkills(opts));
+  const { readFile, readdir } = await import('node:fs/promises');
+  assert.equal(await readFile(path.join(dir, 'fixture', 'SKILL.md'), 'utf8'), 'original');
+  assert.deepEqual((await readdir(dir)).sort(), ['fixture', 'source']);
+});
+
+test('optional handoff installs only the requested skill and respects local ownership', async (t) => {
+  const { execFileSync } = await import('node:child_process');
+  const { readFile, readdir } = await import('node:fs/promises');
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'handoff-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const src = path.join(dir, 'skills', 'handoff');
+  await mkdir(path.join(src, 'scripts'), { recursive: true });
+  await writeFile(path.join(src, 'SKILL.md'), 'handoff');
+  await writeFile(path.join(src, 'scripts', 'handoff.py'), '# placeholder');
+  const command = ['install.mjs', '--handoff-from', dir, '--workspace', dir];
+  const execute = () => execFileSync(process.execPath, command, { cwd: REPO_ROOT, encoding: 'utf8' });
+  execute();
+  const target = path.join(dir, '.agents', 'skills');
+  assert.deepEqual(await readdir(target), ['handoff']);
+  const manifest = JSON.parse(
+    await readFile(path.join(target, 'handoff', '.ai-skills-origin.json'), 'utf8'),
+  );
+  assert.equal(manifest.repo, 'jntmzhang/agent-skills');
+  await writeFile(path.join(target, 'handoff', 'SKILL.md'), 'personal notes');
+  assert.match(execute(), /Skipped/);
+});

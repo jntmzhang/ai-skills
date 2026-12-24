@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, rename, lstat, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -65,22 +65,27 @@ export async function discoverSkills(skillsRoot = SKILLS_ROOT) {
   return result.sort((a, b) => a.name.localeCompare(b.name));
 }
 
-async function computeDirDigest(dirPath) {
+async function computeDirDigest(dirPath, legacy = false) {
   const hash = createHash('sha256');
   async function walk(curr, relBase) {
     const entries = (await readdir(curr, { withFileTypes: true })).sort((a, b) =>
       a.name.localeCompare(b.name),
     );
     for (const e of entries) {
-      if (e.name === MANIFEST_FILE) continue;
+      if (e.isSymbolicLink()) throw new Error('Refusing linked skill files');
+      if (e.name === MANIFEST_FILE && !relBase) continue;
       const full = path.join(curr, e.name);
       const rel = path.posix.join(relBase, e.name);
       if (e.isDirectory()) {
         await walk(full, rel);
       } else if (e.isFile()) {
         hash.update(rel + '\0');
-        const content = (await readFile(full)).toString('utf8').replace(/\r\n/g, '\n');
-        hash.update(content + '\0');
+        const data = await readFile(full);
+        const text = /\.(md|txt|mjs|js|ts|yaml|yml|json|py|sh|css|html|svg)$/i.test(rel);
+        if (legacy && !text) throw new Error('Unverified legacy binary');
+        const normalized = text ? data.toString('utf8').replace(/\r\n/g, '\n') : data;
+        if (!legacy) hash.update(String(Buffer.byteLength(normalized)) + '\0');
+        hash.update(normalized).update('\0');
       }
     }
   }
@@ -135,6 +140,7 @@ export async function installSkills({
   skillsRoot = SKILLS_ROOT,
   targets,
   selectedNames,
+  sourceRepo = REPO_ID,
   dryRun = false,
   force = false,
 }) {
@@ -148,7 +154,9 @@ export async function installSkills({
     const foundSet = new Set(toInstall.map((s) => s.name));
     for (const req of selectedNames) {
       if (!foundSet.has(req)) {
-        throw new Error(`Skill "${req}" not found. Available: ${available.map((s) => s.name).join(', ')}`);
+        throw new Error(
+          `Skill "${req}" not found. Available: ${available.map((s) => s.name).join(', ')}`,
+        );
       }
     }
   }
@@ -157,41 +165,60 @@ export async function installSkills({
 
   for (const target of targets) {
     for (const skill of toInstall) {
+      if (!/^[a-z0-9][a-z0-9-]*$/.test(skill.name) || skill.name !== skill.dirName) {
+        throw new Error('Invalid or mismatched skill name');
+      }
       const destDir = path.join(target.dir, skill.name);
+      const rel = path.relative(path.resolve(skill.path), path.resolve(destDir));
+      if (!rel || (!path.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + path.sep))) {
+        throw new Error('Cannot install a skill into itself');
+      }
       const originPath = path.join(destDir, MANIFEST_FILE);
 
-      if (existsSync(destDir) && !force) {
+      const before = await lstat(destDir).catch((err) => {
+        if (err.code !== 'ENOENT') throw err;
+        return null;
+      });
+      if (before && !before.isDirectory()) throw new Error('Expected a regular skill directory');
+      let verified;
+      if (before && !force) {
         if (!existsSync(originPath)) {
           actions.push({
             agent: target.agent,
             skill: skill.name,
             destDir,
             status: 'skipped-foreign',
-            reason: 'Existing skill from another source (use --force to overwrite)',
+            reason: 'Existing skill from another source. Back up and review it first.',
           });
           continue;
         }
 
         try {
           const origin = JSON.parse(await readFile(originPath, 'utf8'));
-          const currentDigest = await computeDirDigest(destDir);
-          if (origin.repo !== REPO_ID || (origin.digest && origin.digest !== currentDigest)) {
+          const currentDigest = await computeDirDigest(destDir, origin.version === undefined);
+          if (
+            origin.repo !== sourceRepo ||
+            origin.skill !== skill.name ||
+            (origin.version !== undefined && origin.version !== 2) ||
+            origin.digest !== currentDigest
+          ) {
             actions.push({
               agent: target.agent,
               skill: skill.name,
               destDir,
               status: 'skipped-modified',
-              reason: 'Local modifications detected (use --force to overwrite)',
+              reason: 'Local changes or incomplete origin metadata. Review before replacing.',
             });
             continue;
           }
+          verified = origin;
         } catch {
           actions.push({
             agent: target.agent,
             skill: skill.name,
             destDir,
             status: 'skipped-modified',
-            reason: 'Unreadable origin manifest (use --force to overwrite)',
+            reason: 'Unreadable origin manifest. Review before replacing.',
           });
           continue;
         }
@@ -199,23 +226,50 @@ export async function installSkills({
 
       if (!dryRun) {
         await mkdir(target.dir, { recursive: true });
-        await rm(destDir, { recursive: true, force: true });
-        await cp(skill.path, destDir, { recursive: true });
-        const digest = await computeDirDigest(destDir);
-        await writeFile(
-          originPath,
-          JSON.stringify(
-            {
-              repo: REPO_ID,
-              skill: skill.name,
-              installedAt: new Date().toISOString(),
-              digest,
-            },
-            null,
-            2,
-          ) + '\n',
-          'utf8',
-        );
+        const temp = await mkdtemp(path.join(target.dir, '.update-'));
+        const stage = path.join(temp, 'new');
+        const backup = path.join(temp, 'previous');
+        let retainBackup = false;
+        try {
+          const digest = await computeDirDigest(skill.path);
+          await cp(skill.path, stage, { recursive: true });
+          if ((await computeDirDigest(stage)) !== digest) throw new Error('Incomplete copy');
+          await writeFile(
+            path.join(stage, MANIFEST_FILE),
+            JSON.stringify(
+              {
+                repo: sourceRepo,
+                version: 2,
+                skill: skill.name,
+                installedAt: new Date().toISOString(),
+                digest,
+              },
+              null,
+              2,
+            ) + '\n',
+          );
+          if (before) {
+            if (
+              verified &&
+              (await computeDirDigest(destDir, verified.version === undefined)) !== verified.digest
+            ) {
+              throw new Error('Skill changed during update');
+            }
+            await rename(destDir, backup);
+            retainBackup = true;
+          }
+          try {
+            await rename(stage, destDir);
+          } catch (error) {
+            if (before) await rename(backup, destDir);
+            retainBackup = false;
+            throw error;
+          }
+          retainBackup = false;
+        } finally {
+          if (!retainBackup) await rm(temp, { recursive: true, force: true });
+          else console.error('Restore the previous skill from', backup);
+        }
       }
 
       actions.push({
@@ -231,7 +285,8 @@ export async function installSkills({
 }
 
 function printHelp() {
-  console.log(`
+  console.log(
+    `
 ai-skills — Zero-dependency multi-agent skill installer (${REPO_ID})
 
 USAGE
@@ -242,10 +297,12 @@ OPTIONS
   -t, --target <agent>     Target agent: all (default), antigravity, codex, claude, agents
   -w, --workspace <dir>    Install into a specific project workspace (<dir>/.agents/skills)
   -s, --skill <names>      Comma-separated skill names to install (default: all skills)
+      --handoff-from <dir> Install only handoff from a trusted local agent-skills checkout
   -d, --dry-run            Preview installation paths without writing files
   -f, --force              Overwrite existing foreign or locally modified skills
   -h, --help               Show this help message
-`.trim());
+`.trim(),
+  );
 }
 
 async function main() {
@@ -255,6 +312,7 @@ async function main() {
       target: { type: 'string', short: 't', default: 'all' },
       workspace: { type: 'string', short: 'w' },
       skill: { type: 'string', short: 's' },
+      'handoff-from': { type: 'string' },
       'dry-run': { type: 'boolean', short: 'd', default: false },
       force: { type: 'boolean', short: 'f', default: false },
       help: { type: 'boolean', short: 'h', default: false },
@@ -266,7 +324,18 @@ async function main() {
     return;
   }
 
-  const skills = await discoverSkills();
+  const checkout = values['handoff-from'];
+  if (checkout !== undefined && (!checkout.trim() || values.skill || values.force)) {
+    throw new Error('Specify a trusted checkout without --skill or --force.');
+  }
+  const skillsRoot = checkout ? path.resolve(checkout, 'skills') : SKILLS_ROOT;
+  const skills = (await discoverSkills(skillsRoot)).filter((s) => !checkout || s.name === 'handoff');
+  if (
+    checkout &&
+    (skills.length !== 1 || !existsSync(path.join(skillsRoot, 'handoff', 'scripts', 'handoff.py')))
+  ) {
+    throw new Error('Missing handoff in the selected agent-skills checkout');
+  }
   if (values.list) {
     console.log(`\nAvailable Skills (${skills.length}):\n`);
     for (const s of skills) {
@@ -290,7 +359,9 @@ async function main() {
 
   const actions = await installSkills({
     targets,
-    selectedNames,
+    skillsRoot,
+    sourceRepo: checkout ? 'jntmzhang/agent-skills' : REPO_ID,
+    selectedNames: checkout ? ['handoff'] : selectedNames,
     dryRun: values['dry-run'],
     force: values.force,
   });
@@ -306,8 +377,7 @@ async function main() {
 }
 
 const isMain =
-  process.argv[1] &&
-  path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+  process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
 
 if (isMain) {
   main().catch((err) => {

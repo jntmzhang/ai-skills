@@ -1,0 +1,7 @@
+name: Repo Craft preflight
+description: Run the same dependency-free repository checks across the suite
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: node "$GITHUB_ACTION_PATH/skills/repo-craft/scripts/preflight-check.mjs" "$GITHUB_WORKSPACE"

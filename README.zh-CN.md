@@ -77,3 +77,17 @@ npm test        # 运行 Node 原生单元测试套件
 ## 📄 开源协议
 
 [MIT](./LICENSE)
+
+## Safe updates / 安全更新
+
+The installer stages and verifies each copy before swapping directories. Missing or invalid digests and modified assets require manual review. Back up before using --force.
+安装器先验证临时副本，再替换目录。来源记录不完整或文件发生变化时会跳过，请先备份再考虑强制覆盖。
+
+Use the root composite action with a pinned commit after checkout for the same preflight checks in other repositories.
+其他项目可在 checkout 后按提交哈希引用本库根目录的组合动作，复用 repo-craft 发布前检查。
+
+[Optional handoff skill / 可选任务交接技能](https://github.com/jntmzhang/agent-skills) runs separately with Python. Check for a local skill with the same name first. Cloud handoffs require a private target. The public demo repository is unsuitable for personal work.
+交接技能单独安装，需要 Python。请先检查同名技能。云端交接需要私有目标，公开示例库仅供演示。
+
+Preview a trusted local checkout with `node install.mjs --handoff-from ../agent-skills --target codex --dry-run`. Omit --dry-run to install just handoff. A conflicting personal skill is skipped, and this option does not accept --force.
+先用上面的命令预览可信的本地副本，移除 --dry-run 后只安装 handoff。遇到同名个人技能时跳过，此选项不接受 --force。

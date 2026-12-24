@@ -33,6 +33,6 @@
   "scripts": {
     "list": "node install.mjs --list",
     "lint": "node skills/skill-smith/scripts/lint-skills.mjs",
-    "test": "node --test tests/*.test.mjs"
+    "test": "node --test tests/ai-skills.test.mjs"
   }
 }
