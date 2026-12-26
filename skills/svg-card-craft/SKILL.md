@@ -1,5 +1,6 @@
 ---
 name: svg-card-craft
+category: open-source
 description: >-
   Design and validate self-hosted, animated SVG hero banners, terminal transcripts, and 2x2 project
   showcase cards for GitHub Profile READMEs and open-source repositories. Use this skill when the user

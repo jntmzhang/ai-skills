@@ -1,5 +1,6 @@
 ---
 name: skill-smith
+category: open-source
 description: >-
   Create, refactor, lint, and install modular AI Agent Skills (SKILL.md) compatible with Antigravity,
   Claude Code, OpenAI Codex, and Cursor. Use this skill when the user wants to turn a repeatable

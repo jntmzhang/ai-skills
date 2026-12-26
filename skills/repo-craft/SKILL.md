@@ -1,5 +1,6 @@
 ---
 name: repo-craft
+category: open-source
 description: >-
   Architect, polish, audit, and publish Star-worthy open-source GitHub repositories end-to-end.
   Use this skill when the user wants to build a portfolio-ready or open-source project for GitHub,
